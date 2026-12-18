@@ -87,9 +87,9 @@
 ## sibling ``src/``: the two-edge template compiles + runs it as-is.)
 ##
 ## **Tool provisioning.** ``defaultToolProvisioning "path"`` matches the
-## canonical recipes: the nix dev shell puts ``nim`` + ``gcc`` on ``PATH``,
-## so the weak-local PATH resolver is the right default (and SC-11 sibling
-## resolution runs in path mode). Without it ``repro build`` refuses to run
+## canonical recipes: the nix dev shell puts ``nim`` + the C compiler on
+## ``PATH``, so the weak-local PATH resolver is the right default (and SC-11
+## sibling resolution runs in path mode). Without it ``repro build`` refuses to run
 ## with "typed tool provisioning is required for uses declarations".
 
 import repro_project_dsl
@@ -128,10 +128,15 @@ package term_assert_cmd:
   uses:
     # Toolchain floor — the PATH-resolvable binaries the build needs.
     # ``nim`` compiles the CLI executable + the test binary (matching the
-    # nimble file's ``requires "nim >= 2.0.0"``); ``gcc`` is the C back-end
-    # ``nim c`` shells out to and the linker.
+    # nimble file's ``requires "nim >= 2.0.0"``); the C back-end ``nim c``
+    # shells out to (and the linker) is nim's platform default: ``clang`` on
+    # macOS, ``gcc`` elsewhere. Declaring only ``gcc`` left ``clang`` out of
+    # the macOS action environment.
     "nim >=2.0"
-    "gcc >=12"
+    when defined(macosx):
+      "clang"
+    else:
+      "gcc >=12"
     # SC-11 Nim library-source producer: the sibling ``TermAssertClient``
     # repo exports ``library term_assert_client`` (umbrella
     # ``src/term_assert_client.nim``). The selector is the REPO name, not the
@@ -160,10 +165,13 @@ package term_assert_cmd:
     # ``uses: "TermAssertClient"`` channel, NOT hardcoded here. Flags
     # reproduce the repo's default matrix point (``_matrix orc release on``):
     # ``mm = "orc"``, ``defines = @["release"]``, ``threadsOn = true``.
+    # nim appends ``.exe`` to the output on Windows, so the declared output
+    # carries the same suffix there.
+    const exeSuffix = (when defined(windows): ".exe" else: "")
     var appActions: seq[BuildActionDef] = @[]
     appActions.add(nim.c(
       source = "src/cli/nim_tui_test_cmd.nim",
-      output = "build/bin/term-assert-cmd",
+      output = "build/bin/term-assert-cmd" & exeSuffix,
       defines = @["release"],
       paths = @["src"],
       mm = "orc",
