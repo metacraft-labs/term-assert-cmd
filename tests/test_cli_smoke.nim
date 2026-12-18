@@ -1,7 +1,7 @@
 ## test_cli_smoke - exec the compiled CLI binary against a tiny in-test
 ## Unix-socket server and verify the wire protocol works end-to-end.
 
-import std/[unittest, os, posix, osproc, json, options]
+import std/[unittest, os, posix, osproc, json, options, strutils]
 
 proc allocPath(): string =
   var dir = getEnv("TMPDIR")
@@ -23,29 +23,62 @@ proc startServer(path: string): cint =
   doAssert listen(sh, 1) == 0
   return sh.cint
 
-proc compileCli(): string =
-  let here = currentSourcePath().parentDir()
-  let outDir = here.parentDir() / "test-logs"
-  createDir(outDir)
-  let outBin = outDir / "term-assert-cmd"
-  if not fileExists(outBin):
-    let extraPaths =
-      "--path:" & here.parentDir() / "src" &
-      " --path:" & here.parentDir().parentDir() / "TermAssertClient" / "src"
-    # Invoke the compiler that runs this test by its absolute path: a bare
-    # `nim` is resolved through the shell's PATH, which a CI action env may not carry.
-    let cmd = quoteShell(getCurrentCompilerExe()) &
-              " c --styleCheck:usages --styleCheck:error --mm:orc " &
-              "-d:release --threads:on " & extraPaths &
-              " -o:" & outBin & " " &
-              here.parentDir() / "src" / "cli" / "nim_tui_test_cmd.nim"
-    let (output, code) = execCmdEx(cmd)
-    doAssert code == 0, "compile failed: " & output
-  return outBin
+const CheckoutRoot = currentSourcePath().parentDir().parentDir()
+
+type CompiledCli = object
+  bin: string       ## the compiled CLI
+  nimcache: string  ## the intermediates its compile wrote
+
+proc isInside(path, root: string): bool =
+  ## ``path`` is ``root`` or lies beneath it, compared by absolute path.
+  let p = absolutePath(path).normalizedPath()
+  let r = absolutePath(root).normalizedPath()
+  p == r or p.startsWith(r & DirSep)
+
+proc compileCli(): CompiledCli =
+  ## Compile the CLI into a fresh directory OUTSIDE the checkout.
+  ##
+  ## Everything this compile writes, the binary and the nimcache, goes there.
+  ## A test that writes into the working tree and reads the files back reads
+  ## files that no commit records: `repro test` then refuses its certificate,
+  ## because whoever checks out the tested commit cannot reproduce what the
+  ## test read. Without an explicit `--nimcache:`, this checkout's
+  ## `config.nims` puts the cache in `<checkout>/.nimcache`, so the flag is
+  ## required here. A fresh directory per run also means a stale binary from
+  ## an earlier run is never what the test exercises.
+  let src = CheckoutRoot / "src"
+  let workDir = getTempDir() / ("term_assert_cmd_smoke_" &
+    $getCurrentProcessId())
+  removeDir(workDir)
+  createDir(workDir)
+  result = CompiledCli(bin: workDir / "term-assert-cmd",
+    nimcache: workDir / "nimcache")
+  let extraPaths =
+    "--path:" & quoteShell(src) &
+    " --path:" & quoteShell(CheckoutRoot.parentDir() / "TermAssertClient" /
+      "src")
+  # Invoke the compiler that runs this test by its absolute path: a bare
+  # `nim` is resolved through the shell's PATH, which a CI action env may not carry.
+  let cmd = quoteShell(getCurrentCompilerExe()) &
+            " c --styleCheck:usages --styleCheck:error --mm:orc " &
+            "-d:release --threads:on " & extraPaths &
+            " --nimcache:" & quoteShell(result.nimcache) &
+            " -o:" & quoteShell(result.bin) & " " &
+            quoteShell(src / "cli" / "nim_tui_test_cmd.nim")
+  let (output, code) = execCmdEx(cmd)
+  doAssert code == 0, "compile failed: " & output
 
 suite "term-assert-cmd CLI smoke":
+  let compiled = compileCli()
+
+  test "the compile writes nothing inside the checkout":
+    check fileExists(compiled.bin)
+    check dirExists(compiled.nimcache)
+    check not compiled.bin.isInside(CheckoutRoot)
+    check not compiled.nimcache.isInside(CheckoutRoot)
+
   test "screenshot command":
-    let cli = compileCli()
+    let cli = compiled.bin
     let path = allocPath()
     let lfd = startServer(path)
     defer:
@@ -84,3 +117,6 @@ suite "term-assert-cmd CLI smoke":
 
     let exitCode = p.waitForExit()
     check exitCode == 0
+
+  # The compile's directory is this run's alone; nothing reads it afterwards.
+  removeDir(compiled.bin.parentDir())
