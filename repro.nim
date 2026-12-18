@@ -114,6 +114,14 @@ type
     source: string
     binary: string
 
+# Portable test corpus — runs on every platform, Windows included.
+# ``test_nimcache_is_worktree_local.nim`` imports only ``std/*`` and probes
+# the real compiler's nimcache resolution, so it needs no POSIX facilities.
+const portableTestSpecs: seq[CliTestSpec] = @[
+  CliTestSpec(source: "tests/test_nimcache_is_worktree_local.nim",
+    binary: "build/test-bin/test_nimcache_is_worktree_local"),
+]
+
 # POSIX-only test corpus — ``test_cli_smoke.nim`` imports ``std/posix`` and
 # builds a ``Sockaddr_un`` Unix-domain server, so it compiles + runs only off
 # Windows. Gated ``when not defined(windows)`` at extraction below.
@@ -186,8 +194,8 @@ package term_assert_cmd:
     # materialise the runnable closure (each execute edge transitively
     # depends on its build edge).
     #
-    # The test binary imports only ``std/*`` (it recompiles the CLI at run
-    # time via its own subprocess ``nim c``), so its compile needs neither
+    # The test binaries import only ``std/*`` (the smoke test recompiles the
+    # CLI at run time via its own subprocess ``nim c``), so their compile needs neither
     # ``--path:src`` nor the sibling ``src/``. Flags still reproduce the
     # repo's default matrix point: ``defines = @["release"]``, ``mm = "orc"``,
     # ``threadsOn`` (default).
@@ -217,6 +225,10 @@ package term_assert_cmd:
         actionId = "term_assert_cmd.test_execute." & stem,
         registerImplicitName = false)
       executeActions.add(executeEdge)
+
+    for spec in portableTestSpecs:
+      emitTestPair(spec.source, spec.binary,
+        testBuildActions, testExecuteActions)
 
     # POSIX-only tests — the smoke test's Unix-domain-socket server compiles
     # + runs only off Windows; gated at extraction so it never enters the
