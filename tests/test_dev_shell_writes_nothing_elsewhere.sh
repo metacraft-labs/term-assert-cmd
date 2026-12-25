@@ -19,13 +19,16 @@
 #
 #   bash tests/test_dev_shell_writes_nothing_elsewhere.sh
 set -euo pipefail
+# The test runs its own Git commands; the machine's Git configuration (for example a runner that
+# signs every commit) must not change their result.
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRATCH="$(mktemp -d)"
 trap 'rm -rf "$SCRATCH"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
 git -C "$SCRATCH" init -q
-git -C "$SCRATCH" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
+git -C "$SCRATCH" -c commit.gpgsign=false -c user.name=t -c user.email=t@t commit -q --allow-empty -m init
 mkdir -p "$SCRATCH/sub"
 hooks_before="$(ls "$SCRATCH/.git/hooks")"
 
