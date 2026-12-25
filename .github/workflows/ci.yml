@@ -56,7 +56,7 @@ jobs:
           retention-days: 30
 
   test:
-    name: Test (${{ matrix.os }}, orc/release/threads:on)
+    name: Test (${{ matrix.os }}, orc/arc/refc and threads:off)
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -77,8 +77,12 @@ jobs:
           substituters: ${{ vars.SUBSTITUTERS }}
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
 
-      - name: Run test
-        run: dev-exec just test
+      - name: Run the tests under every memory model
+        # test-all runs test-orc, test-arc, test-refc and test-threads-off.
+        run: dev-exec just test-all
+
+      - name: Check the dev shell writes nothing into other repositories
+        run: dev-exec just test-dev-shell
 
       - if: always()
         uses: actions/upload-artifact@v4
