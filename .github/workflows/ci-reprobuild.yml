@@ -27,7 +27,16 @@ permissions:
   contents: read
 
 jobs:
+  choose-linux-arm64:
+    # Public repository: free GitHub-hosted runners unless CI_RUNNER_MODE says
+    # otherwise, with the self-hosted capability labels as the fallback.
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: ubuntu-24.04-arm
+      fallback: '["self-hosted","linux","arm64"]'
+
   reprobuild:
+    needs: choose-linux-arm64
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
     strategy:
       fail-fast: false
@@ -48,7 +57,9 @@ jobs:
           - os: windows
             arch: arm64
             runner: [self-hosted, windows, arm64]
-    runs-on: ${{ matrix.runner }}
+    # Only the Linux arm64 leg takes the runner choice; every other leg keeps
+    # its own `matrix.runner`.
+    runs-on: ${{ matrix.os == 'linux' && matrix.arch == 'arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
