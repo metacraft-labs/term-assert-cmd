@@ -15,3 +15,9 @@ nimcache/
 
 # Written by the dev shell's git-hooks.nix hook (a symlink into /nix/store).
 .pre-commit-config.yaml
+
+# Written into the checkout by reprobuild (`repro build` / `repro test`):
+# build outputs and nimcache under build/, engine state and sibling-dependency
+# links under .repro/.
+/build/
+/.repro/

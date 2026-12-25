@@ -18,26 +18,21 @@ on:
   push:
     branches: [main, dev, stable]
   pull_request:
+    # Named bases: an unfiltered trigger also runs on pull requests into `agents`,
+    # which runs no CI (branching policy, "`agents` Has No CI").
+    branches: [main, dev, stable]
+
+# Every repository these jobs clone or fetch (this repo, its sibling, the Nix
+# flake inputs and the pinned Reprobuild sources) is public, so the job's own
+# read-only token is enough; no App installation token is minted.
+permissions:
+  contents: read
 
 jobs:
   lint:
     name: Lint
     runs-on: [self-hosted, linux, x64]
     steps:
-      # The manifest repo holding the workspace locks (metacraft-manifests) is
-      # private, so `secrets.GITHUB_TOKEN` cannot read it. Mint an installation
-      # token from the org's CI Token Provider app instead. The app id is an
-      # ORG VARIABLE and only the private key is a secret -- `secrets.
-      # CI_TOKEN_PROVIDER_APP_ID` does not exist at org level and expands to
-      # the empty string.
-      - name: Generate CI token
-        id: app-token
-        uses: actions/create-github-app-token@v1
-        with:
-          app-id: ${{ vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       # Checkout first: clone-siblings reads `.github/sibling-repos` out of
       # $GITHUB_WORKSPACE.
       - uses: actions/checkout@v4
@@ -46,7 +41,7 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: nix
-          gh-token: ${{ steps.app-token.outputs.token }}
+          gh-token: ${{ github.token }}
           substituters: ${{ vars.SUBSTITUTERS }}
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
 
@@ -61,7 +56,7 @@ jobs:
           retention-days: 30
 
   test:
-    name: Test (${{ matrix.os }}, orc/release/threads:on)
+    name: Test (${{ matrix.os }}, orc/arc/refc and threads:off)
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -72,26 +67,22 @@ jobs:
           - os: macos
             runner: [self-hosted, macos, arm64]
     steps:
-      - name: Generate CI token
-        id: app-token
-        uses: actions/create-github-app-token@v1
-        with:
-          app-id: ${{ vars.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
-
       - uses: actions/checkout@v4
 
       - name: Setup dev env (clones .github/sibling-repos at lock revisions)
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: nix
-          gh-token: ${{ steps.app-token.outputs.token }}
+          gh-token: ${{ github.token }}
           substituters: ${{ vars.SUBSTITUTERS }}
           trusted-public-keys: ${{ vars.TRUSTED_PUBLIC_KEYS }}
 
-      - name: Run test
-        run: dev-exec just test
+      - name: Run the tests under every memory model
+        # test-all runs test-orc, test-arc, test-refc and test-threads-off.
+        run: dev-exec just test-all
+
+      - name: Check the dev shell writes nothing into other repositories
+        run: dev-exec just test-dev-shell
 
       - if: always()
         uses: actions/upload-artifact@v4

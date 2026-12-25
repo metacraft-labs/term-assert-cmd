@@ -10,7 +10,9 @@ src-paths := "--path:src --path:tests --path:../TermAssertClient/src"
 
 nim-flags := "--styleCheck:usages --styleCheck:error"
 
-tests := "tests/test_cli_smoke.nim tests/test_nimcache_is_worktree_local.nim"
+# tests/test_cli_smoke.nim imports std/posix and serves a Unix-domain socket,
+# so it cannot compile on Windows; there only the portable tests run.
+tests := if os() == "windows" { "tests/test_nimcache_is_worktree_local.nim" } else { "tests/test_cli_smoke.nim tests/test_nimcache_is_worktree_local.nim" }
 
 build:
     @mkdir -p test-logs

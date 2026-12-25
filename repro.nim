@@ -87,9 +87,9 @@
 ## sibling ``src/``: the two-edge template compiles + runs it as-is.)
 ##
 ## **Tool provisioning.** ``defaultToolProvisioning "path"`` matches the
-## canonical recipes: the nix dev shell puts ``nim`` + ``gcc`` on ``PATH``,
-## so the weak-local PATH resolver is the right default (and SC-11 sibling
-## resolution runs in path mode). Without it ``repro build`` refuses to run
+## canonical recipes: the nix dev shell puts ``nim`` + the C compiler on
+## ``PATH``, so the weak-local PATH resolver is the right default (and SC-11
+## sibling resolution runs in path mode). Without it ``repro build`` refuses to run
 ## with "typed tool provisioning is required for uses declarations".
 
 import repro_project_dsl
@@ -114,6 +114,14 @@ type
     source: string
     binary: string
 
+# Portable test corpus — runs on every platform, Windows included.
+# ``test_nimcache_is_worktree_local.nim`` imports only ``std/*`` and probes
+# the real compiler's nimcache resolution, so it needs no POSIX facilities.
+const portableTestSpecs: seq[CliTestSpec] = @[
+  CliTestSpec(source: "tests/test_nimcache_is_worktree_local.nim",
+    binary: "build/test-bin/test_nimcache_is_worktree_local"),
+]
+
 # POSIX-only test corpus — ``test_cli_smoke.nim`` imports ``std/posix`` and
 # builds a ``Sockaddr_un`` Unix-domain server, so it compiles + runs only off
 # Windows. Gated ``when not defined(windows)`` at extraction below.
@@ -128,10 +136,19 @@ package term_assert_cmd:
   uses:
     # Toolchain floor — the PATH-resolvable binaries the build needs.
     # ``nim`` compiles the CLI executable + the test binary (matching the
-    # nimble file's ``requires "nim >= 2.0.0"``); ``gcc`` is the C back-end
-    # ``nim c`` shells out to and the linker.
+    # nimble file's ``requires "nim >= 2.0.0"``); the C back-end ``nim c``
+    # shells out to (and the linker) is nim's platform default: ``clang`` on
+    # macOS, ``gcc`` elsewhere. Declaring only ``gcc`` left ``clang`` out of
+    # the macOS action environment.
     "nim >=2.0"
-    "gcc >=12"
+    when defined(macosx):
+      "clang"
+    else:
+      "gcc >=12"
+    # The legacy ``just build`` / ``just test`` cross-checks run through
+    # ``repro exec`` (``dev-exec``), whose environment holds only declared
+    # tools; an undeclared ``just`` failed there with "just: not found".
+    "just >=1"
     # SC-11 Nim library-source producer: the sibling ``TermAssertClient``
     # repo exports ``library term_assert_client`` (umbrella
     # ``src/term_assert_client.nim``). The selector is the REPO name, not the
@@ -160,10 +177,13 @@ package term_assert_cmd:
     # ``uses: "TermAssertClient"`` channel, NOT hardcoded here. Flags
     # reproduce the repo's default matrix point (``_matrix orc release on``):
     # ``mm = "orc"``, ``defines = @["release"]``, ``threadsOn = true``.
+    # nim appends ``.exe`` to the output on Windows, so the declared output
+    # carries the same suffix there.
+    const exeSuffix = (when defined(windows): ".exe" else: "")
     var appActions: seq[BuildActionDef] = @[]
     appActions.add(nim.c(
       source = "src/cli/nim_tui_test_cmd.nim",
-      output = "build/bin/term-assert-cmd",
+      output = "build/bin/term-assert-cmd" & exeSuffix,
       defines = @["release"],
       paths = @["src"],
       mm = "orc",
@@ -178,8 +198,8 @@ package term_assert_cmd:
     # materialise the runnable closure (each execute edge transitively
     # depends on its build edge).
     #
-    # The test binary imports only ``std/*`` (it recompiles the CLI at run
-    # time via its own subprocess ``nim c``), so its compile needs neither
+    # The test binaries import only ``std/*`` (the smoke test recompiles the
+    # CLI at run time via its own subprocess ``nim c``), so their compile needs neither
     # ``--path:src`` nor the sibling ``src/``. Flags still reproduce the
     # repo's default matrix point: ``defines = @["release"]``, ``mm = "orc"``,
     # ``threadsOn`` (default).
@@ -209,6 +229,10 @@ package term_assert_cmd:
         actionId = "term_assert_cmd.test_execute." & stem,
         registerImplicitName = false)
       executeActions.add(executeEdge)
+
+    for spec in portableTestSpecs:
+      emitTestPair(spec.source, spec.binary,
+        testBuildActions, testExecuteActions)
 
     # POSIX-only tests — the smoke test's Unix-domain-socket server compiles
     # + runs only off Windows; gated at extraction so it never enters the
