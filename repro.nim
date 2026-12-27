@@ -132,6 +132,10 @@ package term_assert_cmd:
     # ``nim c`` shells out to and the linker.
     "nim >=2.0"
     "gcc >=12"
+    # The legacy ``just build`` / ``just test`` cross-checks run through
+    # ``repro exec`` (``dev-exec``), whose environment holds only declared
+    # tools; an undeclared ``just`` failed there with "just: not found".
+    "just >=1"
     # SC-11 Nim library-source producer: the sibling ``TermAssertClient``
     # repo exports ``library term_assert_client`` (umbrella
     # ``src/term_assert_client.nim``). The selector is the REPO name, not the
