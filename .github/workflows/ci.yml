@@ -24,6 +24,7 @@ on:
 
 jobs:
   lint:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Lint
     runs-on: [self-hosted, linux, x64]
     steps:
@@ -64,6 +65,7 @@ jobs:
           retention-days: 30
 
   test:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Test (${{ matrix.os }}, orc/release/threads:on)
     runs-on: ${{ matrix.runner }}
     strategy:
