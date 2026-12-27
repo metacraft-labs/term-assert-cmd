@@ -20,8 +20,24 @@ on:
   pull_request:
     branches: [main, dev, stable]
 
+# Every repository these jobs clone or fetch (this repo, its sibling, the Nix
+# flake inputs and the pinned Reprobuild sources) is public, so the job's own
+# read-only token is enough; no App installation token is minted.
+permissions:
+  contents: read
+
 jobs:
+  choose-linux-arm64:
+    # Public repository: free GitHub-hosted runners unless CI_RUNNER_MODE says
+    # otherwise, with the self-hosted capability labels as the fallback.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    uses: metacraft-labs/devops-modules/.github/workflows/reusable-choose-runner.yml@146ea35853f859bcf78cc5da7fa53705a825da30
+    with:
+      preferred: ubuntu-24.04-arm
+      fallback: '["self-hosted","linux","arm64"]'
+
   reprobuild:
+    needs: choose-linux-arm64
     name: ${{ matrix.os }}-${{ matrix.arch }} — repro build/test
     strategy:
       fail-fast: false
@@ -42,26 +58,12 @@ jobs:
           - os: windows
             arch: arm64
             runner: [self-hosted, windows, arm64]
-    runs-on: ${{ matrix.runner }}
+    # Only the Linux arm64 leg takes the runner choice; every other leg keeps
+    # its own `matrix.runner`.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ${{ matrix.os == 'linux' && matrix.arch == 'arm64' && fromJSON(needs.choose-linux-arm64.outputs.runs_on) || matrix.runner }}
     steps:
       - uses: actions/checkout@v4
-
-      # Mint a GitHub App installation token via the CI Token Provider
-      # app so the reprobuild flake/sibling steps can clone private
-      # metacraft-labs repos (codetracer-native-recorder, runquota,
-      # repo-workspaces, etc.).  GitHub free plan restricts org-level
-      # secrets with visibility ALL from being readable in private repos,
-      # so we mint per-run tokens from the app secrets stored at repo
-      # level (CI_TOKEN_PROVIDER_APP_ID + CI_TOKEN_PROVIDER_PRIVATE_KEY).
-      # Minted before the sibling clones so the workspace-lock manifest
-      # checkout (private metacraft-manifests) can authenticate.
-      - name: Mint installation token for cross-repo sibling clones
-        id: ci_token
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ secrets.CI_TOKEN_PROVIDER_APP_ID }}
-          private-key: ${{ secrets.CI_TOKEN_PROVIDER_PRIVATE_KEY }}
-          owner: metacraft-labs
 
       - name: Setup dev env (reprobuild flavor)
         # setup-dev-env clones the siblings listed in .github/sibling-repos
@@ -70,15 +72,14 @@ jobs:
         uses: metacraft-labs/metacraft-github-actions/setup-dev-env@dev
         with:
           env-flavor: reprobuild
-          repro-version: v0.2.26
-          gh-token: ${{ steps.ci_token.outputs.token }}
+          gh-token: ${{ github.token }}
 
       - name: repro build
         # Builds the conventional `build` collection declared in
         # `repro.nim`. Verifies the primary shipping artefact (the
         # recorder binary or extension) materialises through the
         # reprobuild engine identically to `just build`.
-        run: dev-exec repro build
+        run: dev-exec repro build ${{ runner.os == 'Windows' && '--tool-provisioning-for=nim=tarball --tool-provisioning-for=gcc=tarball' || '--tool-provisioning-for=nim=nix' }}
 
       # Diagnostic only (continue-on-error, runs only after a failed Windows
       # build): repro build reports gcc's exit code but not its stderr, so the
@@ -93,7 +94,7 @@ jobs:
 
       - name: repro test
         # Materialises the `test` collection.
-        run: dev-exec repro test
+        run: dev-exec repro test ${{ runner.os == 'Windows' && '--tool-provisioning-for=nim=tarball --tool-provisioning-for=gcc=tarball' || '--tool-provisioning-for=nim=nix' }}
 
       - name: just build (cross-check)
         # Re-runs the legacy `just build` path inside the same env so
