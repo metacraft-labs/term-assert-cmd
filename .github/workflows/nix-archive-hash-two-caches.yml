@@ -1,0 +1,67 @@
+# Compares the NAR hash of one public source archive, fetched with Nix twice
+# on the same runner: once with an empty home (no Nix cache folder) and once
+# with the job's own home (the runner's Nix cache folder). Both fetches use
+# the same Nix and a separate store folder in the work directory.
+#
+# It runs once, when this file lands, and a later commit removes it.
+name: Nix archive hash with two cache folders
+
+on:
+  push:
+    branches: [agents]
+    paths:
+      - .github/workflows/nix-archive-hash-two-caches.yml
+
+permissions: {}
+
+jobs:
+  compare:
+    name: Compare the archive hash with two cache folders
+    runs-on: [self-hosted, macOS, ARM64, nix-darwin]
+    timeout-minutes: 20
+    steps:
+      - name: Fetch the archive twice and print both results
+        shell: /bin/bash --noprofile --norc -euo pipefail {0}
+        run: |
+          echo "runner: ${RUNNER_NAME:-unset}"
+          nix_bin=$(command -v nix || true)
+          if [ -z "$nix_bin" ]; then
+            echo "no nix on PATH" >&2
+            exit 1
+          fi
+          nix_exe=$(readlink -f "$nix_bin")
+          echo "nix: $nix_exe"
+          "$nix_exe" --version
+
+          own_home=${HOME:?}
+          own_cache=${XDG_CACHE_HOME:-}
+          work=$(mktemp -d "${RUNNER_TEMP:?}/archive-hash.XXXXXX")
+          empty_home="$work/empty-home"
+          mkdir "$empty_home"
+
+          expr='"${builtins.fetchTree { type = "github"; owner = "metacraft-labs"; repo = "codetracer"; rev = "a7cddd8bce554f5d73a7636e2bad15605b71963c"; narHash = "sha256-TU0cfIz86U9HGCdoUkekyxX5wVy2fAtiDwgPlRg0QCo="; }}/src"'
+
+          fetch() {
+            local label=$1 home=$2 cache=$3 store=$4 rc=0
+            echo "== $label"
+            env -i HOME="$home" ${cache:+XDG_CACHE_HOME="$cache"} \
+              PATH=/usr/bin:/bin GIT_CONFIG_NOSYSTEM=1 \
+              NIX_CONFIG="extra-experimental-features = nix-command flakes" \
+              "$nix_exe" eval --raw --store "$store" \
+              --option netrc-file /dev/null --option substituters "" \
+              --expr "$expr" >"$work/$label.out" 2>"$work/$label.err" || rc=$?
+            echo "exit $rc"
+            tail -n 3 "$work/$label.out"; echo
+            grep -E 'hash mismatch|expected|got' "$work/$label.err" | cut -c1-300 || true
+            echo "$label rc=$rc" >>"$work/summary"
+          }
+
+          # The empty home first, so the runner's own cache is untouched until
+          # the second fetch.
+          fetch empty-home "$empty_home" "" "$work/store-empty-home"
+          fetch own-home "$own_home" "$own_cache" "$work/store-own-home"
+
+          echo "== summary"
+          cat "$work/summary"
+          chmod -R u+w -- "${work:?}"
+          rm -rf -- "${work:?}"
