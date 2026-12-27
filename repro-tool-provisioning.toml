@@ -1,0 +1,15 @@
+# Where the tools this project's `uses:` names come from when they are not
+# taken under the invocation's mode (reprobuild per-tool provisioning
+# overrides). On the CI runners the project's declared provisioning is
+# `path`, which takes a tool from PATH only, and the runners' PATH has no
+# `just`. The reprobuild workflow runs `dev-exec just build` and
+# `dev-exec just test` as cross-checks of the legacy build, so `just` is
+# realized from its Nix expression on Linux and from its release archive on
+# Windows. macOS has no entry here.
+schema = "reprobuild.project.tool-provisioning.v1"
+
+[tool-provisioning.overrides.linux]
+just = "nix"
+
+[tool-provisioning.overrides.windows]
+just = "tarball"
