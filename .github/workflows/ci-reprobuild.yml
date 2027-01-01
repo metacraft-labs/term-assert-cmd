@@ -73,6 +73,7 @@ jobs:
         with:
           env-flavor: reprobuild
           gh-token: ${{ github.token }}
+          repositories: term-assert-cmd
 
       - name: repro build
         # Builds the conventional `build` collection declared in
